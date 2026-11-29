@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AdGuard Home</string>
+    <string name="tile_label">Защита AdGuard</string>
+    <string name="widget_name">Статус AdGuard Home</string>
+    <string name="widget_description">Мониторинг DNS-запросов и управление защитой AdGuard Home</string>
+
+    <string name="nav_dashboard">Обзор</string>
+    <string name="nav_query_log">Журнал</string>
+    <string name="nav_filters">Фильтры</string>
+    <string name="nav_clients">Клиенты</string>
+    <string name="nav_settings">Настройки</string>
+
+    <string name="protection_active">Защита активна</string>
+    <string name="protection_paused">Защита на паузе</string>
+    <string name="protection_disabled">Защита отключена</string>
+    <string name="demo_mode_badge">Демо-режим</string>
+</resources>

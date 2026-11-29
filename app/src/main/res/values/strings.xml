@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AdGuard Home</string>
+    <string name="tile_label">AdGuard Protection</string>
+    <string name="widget_name">AdGuard Home Status</string>
+    <string name="widget_description">Monitor DNS queries and toggle AdGuard Home protection</string>
+
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_query_log">Query Log</string>
+    <string name="nav_filters">Filters</string>
+    <string name="nav_clients">Clients</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="protection_active">Protection enabled</string>
+    <string name="protection_paused">Protection paused</string>
+    <string name="protection_disabled">Protection disabled</string>
+    <string name="demo_mode_badge">Demo Mode</string>
+</resources>
