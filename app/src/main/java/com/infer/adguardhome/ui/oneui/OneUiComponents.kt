@@ -410,6 +410,7 @@ fun OneUiSegmentedControl(
     val pillColor = if (colors.isDark) Color(0xFF2C2C34) else colors.card
     val trackBorderColor = colors.border.copy(alpha = if (colors.isDark) 0.9f else 0.6f)
     val hSlopDpPx = with(density) { 5.dp.toPx() }
+    val tapSlopMinPx = with(density) { 10.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -423,6 +424,7 @@ fun OneUiSegmentedControl(
                 val count = options.size.coerceAtLeast(1)
                 val maxIndexF = (count - 1).toFloat()
                 val horizontalSlop = minOf(hSlopDpPx, viewConfiguration.touchSlop * 0.55f)
+                val tapSlop = maxOf(viewConfiguration.touchSlop, tapSlopMinPx)
                 val verticalSlop = viewConfiguration.touchSlop
 
                 awaitEachGesture {
@@ -433,18 +435,16 @@ fun OneUiSegmentedControl(
                     fun indexForX(x: Float): Int =
                         (x / slotWidth).toInt().coerceIn(0, count - 1)
 
-                    fun fractionForX(x: Float): Float =
-                        ((x - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
-
                     val startX = down.position.x.coerceIn(0f, widthPx)
                     val startY = down.position.y
                     val downIdx = indexForX(startX)
                     val currentSel = latestSelectedIndex
                     val activeCenterX = pillAnim.value * slotWidth + slotWidth / 2f
-                    val grabbedSelected = abs(startX - activeCenterX) <= slotWidth * 0.6f
+                    val grabbedSelected = abs(startX - activeCenterX) <= slotWidth * 0.55f
                     val grabOffsetPx = if (grabbedSelected) startX - activeCenterX else 0f
 
                     var startedDrag = false
+                    var tapCancelled = false
                     var lastEmittedIdx = currentSel
                     var currentFrac = pillAnim.value
 
@@ -456,17 +456,25 @@ fun OneUiSegmentedControl(
                                 ?: break
 
                             if (!change.pressed) {
-                                val finalIdx = if (startedDrag) {
-                                    currentFrac.roundToInt().coerceIn(0, count - 1)
-                                } else {
-                                    downIdx
-                                }
-                                activeDragFraction = null
-                                targetIndex = finalIdx
-                                hoveredIndex = finalIdx
-                                if (finalIdx != latestSelectedIndex) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    latestOnSelect(finalIdx)
+                                if (startedDrag) {
+                                    val finalIdx = currentFrac.roundToInt().coerceIn(0, count - 1)
+                                    activeDragFraction = null
+                                    targetIndex = finalIdx
+                                    hoveredIndex = finalIdx
+                                    if (finalIdx != latestSelectedIndex) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestOnSelect(finalIdx)
+                                    }
+                                } else if (!tapCancelled) {
+                                    val upIdx = indexForX(change.position.x.coerceIn(0f, widthPx))
+                                    if (upIdx == downIdx) {
+                                        targetIndex = downIdx
+                                        hoveredIndex = downIdx
+                                        if (downIdx != latestSelectedIndex) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            latestOnSelect(downIdx)
+                                        }
+                                    }
                                 }
                                 break
                             }
@@ -475,38 +483,39 @@ fun OneUiSegmentedControl(
                             val dx = x - startX
                             val dy = change.position.y - startY
 
-                            if (!startedDrag) {
-                                if (abs(dy) > verticalSlop && abs(dy) > abs(dx) * 1.2f) {
-                                    // Yield vertical gesture to parent LazyColumn
-                                    break
-                                }
-                                if (abs(dx) > horizontalSlop && abs(dx) >= abs(dy)) {
-                                    startedDrag = true
-                                }
+                            if (!startedDrag && abs(dy) > verticalSlop && abs(dy) > abs(dx) * 1.2f) {
+                                // Yield vertical gesture to parent LazyColumn
+                                tapCancelled = true
+                                break
                             }
 
-                            if (startedDrag) {
-                                val targetFrac = if (grabbedSelected) {
-                                    ((x - grabOffsetPx - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
-                                } else {
-                                    fractionForX(x)
+                            if (grabbedSelected) {
+                                if (!startedDrag && abs(dx) > horizontalSlop && abs(dx) >= abs(dy)) {
+                                    startedDrag = true
                                 }
-                                val nextFrac = if (!grabbedSelected && abs(targetFrac - currentFrac) > 0.18f) {
-                                    currentFrac + (targetFrac - currentFrac) * 0.45f
-                                } else {
-                                    targetFrac
+
+                                if (startedDrag) {
+                                    val nextFrac = ((x - grabOffsetPx - slotWidth / 2f) / slotWidth)
+                                        .coerceIn(0f, maxIndexF)
+                                    currentFrac = nextFrac
+                                    activeDragFraction = nextFrac
+                                    val nearestIdx = nextFrac.roundToInt().coerceIn(0, count - 1)
+                                    hoveredIndex = nearestIdx
+                                    if (nearestIdx != lastEmittedIdx) {
+                                        lastEmittedIdx = nearestIdx
+                                        targetIndex = nearestIdx
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestOnSelect(nearestIdx)
+                                    }
+                                    change.consume()
                                 }
-                                currentFrac = nextFrac
-                                activeDragFraction = nextFrac
-                                val nearestIdx = nextFrac.roundToInt().coerceIn(0, count - 1)
-                                hoveredIndex = nearestIdx
-                                if (nearestIdx != lastEmittedIdx) {
-                                    lastEmittedIdx = nearestIdx
-                                    targetIndex = nearestIdx
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    latestOnSelect(nearestIdx)
+                            } else {
+                                if (abs(dx) > tapSlop || abs(dy) > tapSlop) {
+                                    tapCancelled = true
                                 }
-                                change.consume()
+                                if (abs(dx) > horizontalSlop && abs(dx) >= abs(dy)) {
+                                    change.consume()
+                                }
                             }
                         }
                     } finally {

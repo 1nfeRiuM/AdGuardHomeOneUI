@@ -93,7 +93,8 @@ fun OneUiFloatingNavBar(
         targetValue = if (isDragging) colors.accent.copy(alpha = 0.24f) else colors.accent.copy(alpha = 0.16f),
         label = "dockPillColor",
     )
-    val touchSlopPx = with(density) { 6.dp.toPx() }
+    val dragSlopDpPx = with(density) { 5.dp.toPx() }
+    val tapSlopMinPx = with(density) { 10.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -118,6 +119,7 @@ fun OneUiFloatingNavBar(
                     .pointerInput(items.size) {
                         val count = items.size.coerceAtLeast(1)
                         val maxIndexF = (count - 1).toFloat()
+                        val tapSlopPx = maxOf(viewConfiguration.touchSlop, tapSlopMinPx)
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val widthPx = size.width.toFloat().coerceAtLeast(1f)
@@ -126,17 +128,16 @@ fun OneUiFloatingNavBar(
                             fun indexForX(x: Float): Int =
                                 (x / slotWidth).toInt().coerceIn(0, count - 1)
 
-                            fun fractionForX(x: Float): Float =
-                                ((x - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
-
                             val startX = down.position.x.coerceIn(0f, widthPx)
+                            val startY = down.position.y
                             val downIdx = indexForX(startX)
                             val startProgress = latestPageProgress().coerceIn(0f, maxIndexF)
                             val activeCenterX = startProgress * slotWidth + slotWidth / 2f
-                            val grabbedActive = abs(startX - activeCenterX) <= slotWidth * 0.6f
+                            val grabbedActive = abs(startX - activeCenterX) <= slotWidth * 0.55f
                             val grabOffsetPx = if (grabbedActive) startX - activeCenterX else 0f
 
                             var startedDrag = false
+                            var tapCancelled = false
                             var currentFrac = startProgress
                             var lastHapticIdx = startProgress.roundToInt().coerceIn(0, count - 1)
 
@@ -148,54 +149,57 @@ fun OneUiFloatingNavBar(
                                         ?: break
 
                                     if (!change.pressed) {
-                                        val finalIdx = if (startedDrag) {
-                                            currentFrac.roundToInt().coerceIn(0, count - 1)
-                                        } else {
-                                            downIdx
-                                        }
                                         if (startedDrag) {
+                                            val finalIdx = currentFrac.roundToInt().coerceIn(0, count - 1)
                                             isDragging = false
                                             hoveredIndex = finalIdx
                                             latestOnScrubEnd(finalIdx)
-                                        } else {
-                                            if (finalIdx != latestSelectedIndex) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (!tapCancelled) {
+                                            val upIdx = indexForX(change.position.x.coerceIn(0f, widthPx))
+                                            if (upIdx == downIdx) {
+                                                if (downIdx != latestSelectedIndex) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                latestOnSelect(downIdx)
                                             }
-                                            latestOnSelect(finalIdx)
                                         }
                                         break
                                     }
 
                                     val x = change.position.x.coerceIn(0f, widthPx)
-                                    if (!startedDrag && abs(x - startX) > touchSlopPx) {
-                                        startedDrag = true
-                                        isDragging = true
-                                        currentFrac = latestPageProgress().coerceIn(0f, maxIndexF)
-                                        dragFraction = currentFrac
-                                        hoveredIndex = currentFrac.roundToInt().coerceIn(0, count - 1)
-                                        lastHapticIdx = hoveredIndex
-                                    }
+                                    val dx = x - startX
+                                    val dy = change.position.y - startY
 
-                                    if (startedDrag) {
-                                        val targetFrac = if (grabbedActive) {
-                                            ((x - grabOffsetPx - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
-                                        } else {
-                                            fractionForX(x)
+                                    if (grabbedActive) {
+                                        if (!startedDrag && abs(dx) > dragSlopDpPx) {
+                                            startedDrag = true
+                                            isDragging = true
+                                            currentFrac = latestPageProgress().coerceIn(0f, maxIndexF)
+                                            dragFraction = currentFrac
+                                            hoveredIndex = currentFrac.roundToInt().coerceIn(0, count - 1)
+                                            lastHapticIdx = hoveredIndex
                                         }
-                                        currentFrac = if (!grabbedActive && abs(targetFrac - currentFrac) > 0.25f) {
-                                            currentFrac + (targetFrac - currentFrac) * 0.45f
-                                        } else {
-                                            targetFrac
+
+                                        if (startedDrag) {
+                                            currentFrac = ((x - grabOffsetPx - slotWidth / 2f) / slotWidth)
+                                                .coerceIn(0f, maxIndexF)
+                                            dragFraction = currentFrac
+                                            latestOnScrubProgress(currentFrac)
+                                            val idx = currentFrac.roundToInt().coerceIn(0, count - 1)
+                                            if (idx != lastHapticIdx) {
+                                                lastHapticIdx = idx
+                                                hoveredIndex = idx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            change.consume()
                                         }
-                                        dragFraction = currentFrac
-                                        latestOnScrubProgress(currentFrac)
-                                        val idx = currentFrac.roundToInt().coerceIn(0, count - 1)
-                                        if (idx != lastHapticIdx) {
-                                            lastHapticIdx = idx
-                                            hoveredIndex = idx
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else {
+                                        if (abs(dx) > tapSlopPx || abs(dy) > tapSlopPx) {
+                                            tapCancelled = true
                                         }
-                                        change.consume()
+                                        if (abs(dx) > dragSlopDpPx) {
+                                            change.consume()
+                                        }
                                     }
                                 }
                             } finally {
