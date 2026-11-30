@@ -61,7 +61,8 @@ data class OneUiNavItem(
 /**
  * One UI 7/8 fluid floating pill navigation bar synchronized 1:1 with HorizontalPager:
  * - Swiping the screen smoothly drives the dock capsule via `pageProgress()`.
- * - Pressing & dragging horizontally across the dock smoothly glides the capsule & pager with haptics.
+ * - Tapping a tab animates the pager and glides the capsule in lockstep with zero jump.
+ * - Dragging across the dock scrubs the pager 1:1 with haptics and settles seamlessly on release.
  */
 @Composable
 fun OneUiFloatingNavBar(
@@ -69,6 +70,8 @@ fun OneUiFloatingNavBar(
     selectedIndex: Int,
     pageProgress: () -> Float,
     onSelectIndex: (Int) -> Unit,
+    onScrubProgress: (Float) -> Unit = {},
+    onScrubEnd: (Int) -> Unit = onSelectIndex,
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
@@ -76,23 +79,21 @@ fun OneUiFloatingNavBar(
     val colors = OneUiTheme.colors
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val latestPageProgress by rememberUpdatedState(pageProgress)
     val latestOnSelect by rememberUpdatedState(onSelectIndex)
+    val latestOnScrubProgress by rememberUpdatedState(onScrubProgress)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
     val latestSelectedIndex by rememberUpdatedState(selectedIndex)
 
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
     var hoveredIndex by remember { mutableIntStateOf(selectedIndex) }
 
-    val animatedDragFraction by animateFloatAsState(
-        targetValue = dragFraction,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.85f),
-        label = "dockDragFraction",
+    val pillColor by animateColorAsState(
+        targetValue = if (isDragging) colors.accent.copy(alpha = 0.24f) else colors.accent.copy(alpha = 0.16f),
+        label = "dockPillColor",
     )
-    val pillScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.07f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.72f),
-        label = "dockPillScale",
-    )
+    val touchSlopPx = with(density) { 6.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -116,6 +117,7 @@ fun OneUiFloatingNavBar(
                     .padding(horizontal = 6.dp, vertical = 6.dp)
                     .pointerInput(items.size) {
                         val count = items.size.coerceAtLeast(1)
+                        val maxIndexF = (count - 1).toFloat()
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val widthPx = size.width.toFloat().coerceAtLeast(1f)
@@ -125,48 +127,82 @@ fun OneUiFloatingNavBar(
                                 (x / slotWidth).toInt().coerceIn(0, count - 1)
 
                             fun fractionForX(x: Float): Float =
-                                ((x - slotWidth / 2f) / slotWidth).coerceIn(0f, (count - 1).toFloat())
+                                ((x - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
 
-                            var lastIdx = indexForX(down.position.x)
-                            hoveredIndex = lastIdx
-                            dragFraction = fractionForX(down.position.x)
-                            isDragging = true
+                            val startX = down.position.x.coerceIn(0f, widthPx)
+                            val downIdx = indexForX(startX)
+                            val startProgress = latestPageProgress().coerceIn(0f, maxIndexF)
+                            val activeCenterX = startProgress * slotWidth + slotWidth / 2f
+                            val grabbedActive = abs(startX - activeCenterX) <= slotWidth * 0.6f
+                            val grabOffsetPx = if (grabbedActive) startX - activeCenterX else 0f
 
-                            var movedSignificantly = false
-                            val startX = down.position.x
+                            var startedDrag = false
+                            var currentFrac = startProgress
+                            var lastHapticIdx = startProgress.roundToInt().coerceIn(0, count - 1)
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
 
-                                if (!change.pressed) {
-                                    val finalIdx = indexForX(change.position.x)
+                                    if (!change.pressed) {
+                                        val finalIdx = if (startedDrag) {
+                                            currentFrac.roundToInt().coerceIn(0, count - 1)
+                                        } else {
+                                            downIdx
+                                        }
+                                        if (startedDrag) {
+                                            isDragging = false
+                                            hoveredIndex = finalIdx
+                                            latestOnScrubEnd(finalIdx)
+                                        } else {
+                                            if (finalIdx != latestSelectedIndex) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            latestOnSelect(finalIdx)
+                                        }
+                                        break
+                                    }
+
+                                    val x = change.position.x.coerceIn(0f, widthPx)
+                                    if (!startedDrag && abs(x - startX) > touchSlopPx) {
+                                        startedDrag = true
+                                        isDragging = true
+                                        currentFrac = latestPageProgress().coerceIn(0f, maxIndexF)
+                                        dragFraction = currentFrac
+                                        hoveredIndex = currentFrac.roundToInt().coerceIn(0, count - 1)
+                                        lastHapticIdx = hoveredIndex
+                                    }
+
+                                    if (startedDrag) {
+                                        val targetFrac = if (grabbedActive) {
+                                            ((x - grabOffsetPx - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
+                                        } else {
+                                            fractionForX(x)
+                                        }
+                                        currentFrac = if (!grabbedActive && abs(targetFrac - currentFrac) > 0.25f) {
+                                            currentFrac + (targetFrac - currentFrac) * 0.45f
+                                        } else {
+                                            targetFrac
+                                        }
+                                        dragFraction = currentFrac
+                                        latestOnScrubProgress(currentFrac)
+                                        val idx = currentFrac.roundToInt().coerceIn(0, count - 1)
+                                        if (idx != lastHapticIdx) {
+                                            lastHapticIdx = idx
+                                            hoveredIndex = idx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        change.consume()
+                                    }
+                                }
+                            } finally {
+                                if (isDragging) {
                                     isDragging = false
-                                    hoveredIndex = finalIdx
-                                    if (finalIdx != latestSelectedIndex) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    latestOnSelect(finalIdx)
-                                    break
+                                    latestOnScrubEnd(currentFrac.roundToInt().coerceIn(0, count - 1))
                                 }
-
-                                val x = change.position.x.coerceIn(0f, widthPx)
-                                if (abs(x - startX) > 10f) {
-                                    movedSignificantly = true
-                                }
-                                dragFraction = fractionForX(x)
-                                val idx = indexForX(x)
-                                if (idx != lastIdx) {
-                                    lastIdx = idx
-                                    hoveredIndex = idx
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (movedSignificantly) {
-                                        latestOnSelect(idx)
-                                    }
-                                }
-                                change.consume()
                             }
                         }
                     },
@@ -175,28 +211,23 @@ fun OneUiFloatingNavBar(
                 val slotWidthPx = with(density) { slotWidthDp.toPx() }
                 val activeIndex = if (isDragging) hoveredIndex else selectedIndex
 
-                // 1:1 synchronized sliding capsule (evaluated in layout/offset phase -> 0 recompositions on swipe)
+                // 1:1 synchronized concentric sliding capsule (evaluated in layout/offset phase -> 0 recompositions)
                 Box(
                     modifier = Modifier
                         .offset {
                             val fraction = if (isDragging) {
-                                animatedDragFraction
+                                dragFraction
                             } else {
                                 pageProgress().coerceIn(0f, (items.size - 1).toFloat())
                             }
-                            IntOffset(x = (fraction * slotWidthPx).roundToInt(), y = 0)
+                            val maxOffsetPx = (constraints.maxWidth - slotWidthPx.roundToInt()).coerceAtLeast(0)
+                            val xPx = (fraction * slotWidthPx).roundToInt().coerceIn(0, maxOffsetPx)
+                            IntOffset(x = xPx, y = 0)
                         }
                         .width(slotWidthDp)
                         .fillMaxHeight()
-                        .graphicsLayer {
-                            scaleX = pillScale
-                            scaleY = pillScale
-                        }
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            if (isDragging) colors.accent.copy(alpha = 0.24f)
-                            else colors.accent.copy(alpha = 0.16f)
-                        ),
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(pillColor),
                 )
 
                 Row(
@@ -213,8 +244,11 @@ fun OneUiFloatingNavBar(
                             label = "navTint_$idx",
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (selected && isDragging) 1.12f else 1f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            targetValue = if (selected && isDragging) 1.08f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
                             label = "navIconScale_$idx",
                         )
 

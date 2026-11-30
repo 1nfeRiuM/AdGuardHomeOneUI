@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,12 @@ import com.infer.adguardhome.ui.settings.DnsSettingsScreen
 import com.infer.adguardhome.ui.settings.GeneralServerSettingsScreen
 import com.infer.adguardhome.ui.settings.SettingsScreen
 import com.infer.adguardhome.ui.settings.TlsSettingsScreen
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 object Routes {
     const val MAIN = "main"
@@ -147,16 +153,32 @@ private fun MainTabsShell(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { TopLevelNavItems.size })
     val coroutineScope = rememberCoroutineScope()
     var pendingQueryLogSearch by remember { mutableStateOf("") }
+    var tabAnimJob by remember { mutableStateOf<Job?>(null) }
+    val scrubProgress = remember { MutableStateFlow<Float?>(null) }
+
+    LaunchedEffect(Unit) {
+        scrubProgress.collectLatest { progress ->
+            if (progress != null) {
+                tabAnimJob?.cancel()
+                val clamped = progress.coerceIn(0f, TopLevelNavItems.lastIndex.toFloat())
+                val page = clamped.roundToInt().coerceIn(0, TopLevelNavItems.lastIndex)
+                val offset = (clamped - page).coerceIn(-0.5f, 0.5f)
+                pagerState.scrollToPage(page, offset)
+            }
+        }
+    }
 
     fun animateToTab(index: Int) {
         val target = index.coerceIn(0, TopLevelNavItems.lastIndex)
-        if (target == pagerState.targetPage && !pagerState.isScrollInProgress) return
-        coroutineScope.launch {
+        scrubProgress.value = null
+        tabAnimJob?.cancel()
+        if (target == pagerState.currentPage && abs(pagerState.currentPageOffsetFraction) < 0.001f) return
+        tabAnimJob = coroutineScope.launch {
             pagerState.animateScrollToPage(
                 page = target,
                 animationSpec = spring(
                     stiffness = Spring.StiffnessMediumLow,
-                    dampingRatio = 0.88f,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
                 ),
             )
         }
@@ -203,6 +225,8 @@ private fun MainTabsShell(
             selectedIndex = pagerState.currentPage,
             pageProgress = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
             onSelectIndex = ::animateToTab,
+            onScrubProgress = { scrubProgress.value = it },
+            onScrubEnd = ::animateToTab,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }

@@ -301,7 +301,7 @@ fun OneUiSwitch(
         label = "oneUiSwitchTrack",
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
+        targetValue = if (checked) 20.dp else 0.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,
@@ -323,12 +323,12 @@ fun OneUiSwitch(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onCheckedChange(!checked)
             }
-            .padding(2.dp),
+            .padding(3.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
+                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
                 .size(22.dp)
                 .clip(CircleShape)
                 .background(colors.switchThumb),
@@ -378,42 +378,55 @@ fun OneUiSegmentedControl(
     val colors = OneUiTheme.colors
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
     val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
     val latestOnSelect by rememberUpdatedState(onSelect)
     val latestSelectedIndex by rememberUpdatedState(safeIndex)
 
-    var isDragging by remember { mutableStateOf(false) }
+    var targetIndex by remember { mutableIntStateOf(safeIndex) }
+    LaunchedEffect(safeIndex, options.size) {
+        targetIndex = safeIndex
+    }
+
+    var activeDragFraction by remember { mutableStateOf<Float?>(null) }
     var hoveredIndex by remember { mutableIntStateOf(safeIndex) }
     val pillAnim = remember { Animatable(safeIndex.toFloat()) }
 
-    LaunchedEffect(safeIndex, isDragging) {
-        if (!isDragging) {
+    LaunchedEffect(activeDragFraction, targetIndex) {
+        val drag = activeDragFraction
+        if (drag != null) {
+            pillAnim.snapTo(drag)
+        } else {
             pillAnim.animateTo(
-                targetValue = safeIndex.toFloat(),
+                targetValue = targetIndex.toFloat(),
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
+                    stiffness = Spring.StiffnessMedium,
                 ),
             )
         }
     }
 
-    val touchSlopPx = with(density) { 6.dp.toPx() }
+    val trackColor = if (colors.isDark) Color(0xFF141418) else colors.cardElevated
+    val pillColor = if (colors.isDark) Color(0xFF2C2C34) else colors.card
+    val trackBorderColor = colors.border.copy(alpha = if (colors.isDark) 0.9f else 0.6f)
+    val hSlopDpPx = with(density) { 5.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(colors.cardElevated)
+            .background(trackColor)
+            .border(0.6.dp, trackBorderColor, RoundedCornerShape(22.dp))
             .padding(4.dp)
             .pointerInput(options.size) {
                 val count = options.size.coerceAtLeast(1)
                 val maxIndexF = (count - 1).toFloat()
+                val horizontalSlop = minOf(hSlopDpPx, viewConfiguration.touchSlop * 0.55f)
+                val verticalSlop = viewConfiguration.touchSlop
+
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume() // Prevents outer HorizontalPager from stealing horizontal drags
                     val widthPx = size.width.toFloat().coerceAtLeast(1f)
                     val slotWidth = widthPx / count
 
@@ -423,86 +436,106 @@ fun OneUiSegmentedControl(
                     fun fractionForX(x: Float): Float =
                         ((x - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
 
-                    val startX = down.position.x
+                    val startX = down.position.x.coerceIn(0f, widthPx)
+                    val startY = down.position.y
                     val downIdx = indexForX(startX)
                     val currentSel = latestSelectedIndex
-                    val grabbedSelected = (downIdx == currentSel)
-                    val grabOffsetPx = if (grabbedSelected) {
-                        startX - (currentSel * slotWidth + slotWidth / 2f)
-                    } else 0f
+                    val activeCenterX = pillAnim.value * slotWidth + slotWidth / 2f
+                    val grabbedSelected = abs(startX - activeCenterX) <= slotWidth * 0.6f
+                    val grabOffsetPx = if (grabbedSelected) startX - activeCenterX else 0f
 
                     var startedDrag = false
                     var lastEmittedIdx = currentSel
                     var currentFrac = pillAnim.value
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                            ?: break
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
 
-                        if (!change.pressed) {
-                            val finalIdx = if (startedDrag) {
-                                currentFrac.roundToInt().coerceIn(0, count - 1)
-                            } else {
-                                downIdx
+                            if (!change.pressed) {
+                                val finalIdx = if (startedDrag) {
+                                    currentFrac.roundToInt().coerceIn(0, count - 1)
+                                } else {
+                                    downIdx
+                                }
+                                activeDragFraction = null
+                                targetIndex = finalIdx
+                                hoveredIndex = finalIdx
+                                if (finalIdx != latestSelectedIndex) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnSelect(finalIdx)
+                                }
+                                break
                             }
-                            isDragging = false
-                            hoveredIndex = finalIdx
-                            if (finalIdx != latestSelectedIndex) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestOnSelect(finalIdx)
-                            }
-                            scope.launch {
-                                pillAnim.animateTo(
-                                    targetValue = finalIdx.toFloat(),
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                            }
-                            break
-                        }
 
-                        val x = change.position.x.coerceIn(0f, widthPx)
-                        if (!startedDrag && abs(x - startX) > touchSlopPx) {
-                            startedDrag = true
-                            isDragging = true
-                        }
+                            val x = change.position.x.coerceIn(0f, widthPx)
+                            val dx = x - startX
+                            val dy = change.position.y - startY
 
-                        if (startedDrag) {
-                            val nextFrac = if (grabbedSelected) {
-                                ((x - grabOffsetPx - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
-                            } else {
-                                fractionForX(x)
+                            if (!startedDrag) {
+                                if (abs(dy) > verticalSlop && abs(dy) > abs(dx) * 1.2f) {
+                                    // Yield vertical gesture to parent LazyColumn
+                                    break
+                                }
+                                if (abs(dx) > horizontalSlop && abs(dx) >= abs(dy)) {
+                                    startedDrag = true
+                                }
                             }
-                            currentFrac = nextFrac
-                            scope.launch { pillAnim.snapTo(nextFrac) }
-                            val nearestIdx = nextFrac.roundToInt().coerceIn(0, count - 1)
-                            hoveredIndex = nearestIdx
-                            if (nearestIdx != lastEmittedIdx) {
-                                lastEmittedIdx = nearestIdx
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestOnSelect(nearestIdx)
+
+                            if (startedDrag) {
+                                val targetFrac = if (grabbedSelected) {
+                                    ((x - grabOffsetPx - slotWidth / 2f) / slotWidth).coerceIn(0f, maxIndexF)
+                                } else {
+                                    fractionForX(x)
+                                }
+                                val nextFrac = if (!grabbedSelected && abs(targetFrac - currentFrac) > 0.18f) {
+                                    currentFrac + (targetFrac - currentFrac) * 0.45f
+                                } else {
+                                    targetFrac
+                                }
+                                currentFrac = nextFrac
+                                activeDragFraction = nextFrac
+                                val nearestIdx = nextFrac.roundToInt().coerceIn(0, count - 1)
+                                hoveredIndex = nearestIdx
+                                if (nearestIdx != lastEmittedIdx) {
+                                    lastEmittedIdx = nearestIdx
+                                    targetIndex = nearestIdx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnSelect(nearestIdx)
+                                }
+                                change.consume()
                             }
                         }
-                        change.consume()
+                    } finally {
+                        if (activeDragFraction != null) {
+                            val settleIdx = currentFrac.roundToInt().coerceIn(0, count - 1)
+                            activeDragFraction = null
+                            targetIndex = settleIdx
+                            hoveredIndex = settleIdx
+                        }
                     }
                 }
             },
     ) {
         val slotWidthDp = maxWidth / options.size
         val slotWidthPx = with(density) { slotWidthDp.toPx() }
-        val activeIndex = if (isDragging) hoveredIndex else safeIndex
+        val activeIndex = if (activeDragFraction != null) hoveredIndex else targetIndex
 
         Box(
             modifier = Modifier
-                .offset { IntOffset((pillAnim.value * slotWidthPx).roundToInt(), 0) }
+                .offset {
+                    val frac = activeDragFraction ?: pillAnim.value
+                    val maxOffsetPx = (constraints.maxWidth - slotWidthPx.roundToInt()).coerceAtLeast(0)
+                    val xPx = (frac * slotWidthPx).roundToInt().coerceIn(0, maxOffsetPx)
+                    IntOffset(xPx, 0)
+                }
                 .width(slotWidthDp)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(18.dp))
-                .background(colors.card),
+                .background(pillColor),
         )
 
         Row(

@@ -219,7 +219,7 @@ fun SettingsScreen(
                 OneUiDivider(startIndent = 72.dp)
                 OneUiListRow(
                     title = "Проверить обновления",
-                    subtitle = updateState.statusText ?: "Текущая версия: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    subtitle = updateState.statusText ?: "Текущая версия: v${BuildConfig.VERSION_NAME}",
                     icon = Icons.Rounded.Info,
                     iconTint = if (updateState.availableUpdate != null) colors.adGuardGreen else colors.accent,
                     showChevron = !updateState.isChecking,
