@@ -146,7 +146,9 @@ class DemoAdGuardRepository @Inject constructor() : AdGuardRepository {
     private var clients = mutableListOf(
         ClientDto(
             name = "Galaxy S25 Ultra",
-            ids = listOf("192.168.1.14", "AA:BB:CC:11:22:33"),
+            policy = DnsPolicy(rate = 25, daily = 10000),
+            usage = PolicyUsage(123, 2, 45, 123),
+            ids = listOf("galaxy", "192.168.1.14", "AA:BB:CC:11:22:33"),
             tags = listOf("device_phone", "os_android"),
             useGlobalSettings = true,
             useGlobalBlockedServices = true,
