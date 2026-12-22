@@ -29,3 +29,22 @@
    git push origin main --tags
    ```
 3. Workflow `.github/workflows/release.yml` автоматически прогонит unit-тесты, соберёт подписанный `release` APK и опубликует GitHub Release.
+
+### PerClient (1.0.7)
+
+В разделе «Клиенты» откройте постоянного клиента или создайте нового. Блок «Политика зашифрованного DNS» доступен при наличии dns_policy / dns_policy_usage или версии vX.Y.Z-perclient.N. Сворачивание блока сохраняет введённые значения. Для сброса используйте «Сбросить правила и лимиты» и сохраните клиента. В деморежиме пример доступен у Galaxy S25 Ultra.
+
+Укажите ClientID или добавьте случайный идентификатор. Не забудьте настроить доступ на сервере. Имя DoT появляется при включённом TLS с именем сервера и портом DoT. Для Android Private DNS нужен порт 853 и сертификат с wildcard. Политика применяется по ClientID через зашифрованный DNS. IP и MAC для выбора политики не используются.
+
+Значения квот 0 отключают лимит. Периоды считаются по UTC. Перезаписи задаются построчно, например
+
+```
+*.example.org A 192.0.2.1
+*.example.org AAAA 2001:db8::1
+alias.test CNAME host.test
+no.test NXDOMAIN
+```
+
+Используются GET control/status, control/clients и при поддержке политики control/tls/status. Запись проходит через POST control/clients/add и control/clients/update. Счётчики доступны только для чтения. Обычный сервер получает запросы без полей политики.
+
+Сборка для проверки — JDK 17, Android SDK 35, ./gradlew testDebugUnitTest assembleDebug. Пакет com.infer.adguardhome.debug устанавливается отдельно от основной версии, Android 8.0+.
