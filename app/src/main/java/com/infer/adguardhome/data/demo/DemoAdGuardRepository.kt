@@ -218,6 +218,7 @@ class DemoAdGuardRepository @Inject constructor() : AdGuardRepository {
         cacheSize = 8_388_608,
         cacheOptimistic = true,
         resolveClients = true,
+        nxdomainRetry = NxdomainRetryDto(),
     )
 
     private var accessList = AccessListDto(
@@ -609,7 +610,12 @@ class DemoAdGuardRepository @Inject constructor() : AdGuardRepository {
 
     override suspend fun getDnsInfo() = Result.success(dnsInfo)
     override suspend fun setDnsConfig(config: DnsInfoDto): Result<Unit> {
-        dnsInfo = config
+        dnsInfo = config.copy(nxdomainRetry = dnsInfo.nxdomainRetry)
+        return Result.success(Unit)
+    }
+
+    override suspend fun setNxdomainRetry(config: NxdomainRetryDto): Result<Unit> {
+        dnsInfo = dnsInfo.copy(nxdomainRetry = config)
         return Result.success(Unit)
     }
 

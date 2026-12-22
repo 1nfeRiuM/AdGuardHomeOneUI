@@ -32,6 +32,8 @@ data class ServerSettingsUiState(
     val queryLogConfig: QueryLogConfigDto = QueryLogConfigDto(),
     val statsConfig: StatsConfigDto = StatsConfigDto(),
     val dnsInfo: DnsInfoDto = DnsInfoDto(),
+    val dnsInfoLoaded: Boolean = false,
+    val isSavingNxdomainRetry: Boolean = false,
     val upstreamTestResults: Map<String, String>? = null,
     val isTestingUpstreams: Boolean = false,
     val accessList: AccessListDto = AccessListDto(),
@@ -60,7 +62,14 @@ class SettingsViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             serverRepository.activeServer.collectLatest { server ->
-                _state.update { it.copy(activeServer = server) }
+                _state.update { current ->
+                    if (current.activeServer == server) current else current.copy(
+                        activeServer = server,
+                        dnsInfo = DnsInfoDto(),
+                        dnsInfoLoaded = false,
+                        isSavingNxdomainRetry = false,
+                    )
+                }
             }
         }
     }
@@ -123,17 +132,20 @@ class SettingsViewModel @Inject constructor(
 
     fun loadDns() {
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true) }
+            val server = _state.value.activeServer
+            _state.update { it.copy(isLoading = true, dnsInfoLoaded = false) }
             coroutineScope {
-                val dnsDef = async { repository.getDnsInfo().getOrNull() }
+                val dnsDef = async { repository.getDnsInfo() }
                 val accessDef = async { repository.getAccessList().getOrNull() }
                 val dns = dnsDef.await()
                 val access = accessDef.await()
                 _state.update { cur ->
-                    cur.copy(
-                        dnsInfo = dns ?: cur.dnsInfo,
+                    if (cur.activeServer != server) cur else cur.copy(
+                        dnsInfo = dns.getOrNull() ?: cur.dnsInfo.copy(nxdomainRetry = null),
+                        dnsInfoLoaded = dns.isSuccess,
                         accessList = access ?: cur.accessList,
                         isLoading = false,
+                        message = dns.exceptionOrNull()?.localizedMessage ?: cur.message,
                     )
                 }
             }
@@ -229,8 +241,31 @@ class SettingsViewModel @Inject constructor(
     // ---- DNS & Access ----
     fun saveDnsConfig(config: DnsInfoDto) = viewModelScope.launch {
         repository.setDnsConfig(config)
-            .onSuccess { _state.update { it.copy(dnsInfo = config, message = "Настройки DNS сохранены") } }
+            .onSuccess { _state.update { it.copy(dnsInfo = config.copy(nxdomainRetry = it.dnsInfo.nxdomainRetry), message = "Настройки DNS сохранены") } }
             .onFailure { notifyError(it) }
+    }
+
+    fun saveNxdomainRetry(config: NxdomainRetryDto) = viewModelScope.launch {
+        val current = _state.value
+        if (!current.dnsInfoLoaded || current.dnsInfo.nxdomainRetry == null || current.isSavingNxdomainRetry) return@launch
+        val server = current.activeServer
+        _state.update { it.copy(isSavingNxdomainRetry = true) }
+        val result = repository.setNxdomainRetry(config)
+        // Refresh from the actual server after a successful write so normalized values
+        // and feature support reflect what the server actually stored.
+        val saved = if (result.isSuccess && _state.value.activeServer == server) repository.getDnsInfo() else null
+        _state.update { state ->
+            if (state.activeServer != server) state else state.copy(
+                isSavingNxdomainRetry = false,
+                dnsInfo = saved?.getOrNull()?.let { state.dnsInfo.copy(nxdomainRetry = it.nxdomainRetry) }
+                    ?: state.dnsInfo,
+                message = when {
+                    result.isFailure -> result.exceptionOrNull()?.localizedMessage ?: "Не удалось сохранить повтор NXDOMAIN"
+                    saved?.getOrNull()?.nxdomainRetry == config -> "Настройки повторов NXDOMAIN сохранены"
+                    else -> "Запрос принят; проверьте настройки после обновления экрана"
+                },
+            )
+        }
     }
 
     fun testUpstreams(upstreams: List<String>, bootstrap: List<String>, fallback: List<String>) = viewModelScope.launch {

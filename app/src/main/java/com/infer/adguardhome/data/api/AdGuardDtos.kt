@@ -339,6 +339,20 @@ data class ClientDeleteRequestDto(
 
 // ===================== DNS & ACCESS =====================
 
+/** Optional fork feature. An absent field means the server does not support it. */
+@Serializable
+data class NxdomainRetryDto(
+    val enabled: Boolean = false,
+    val domains: List<String> = emptyList(),
+    val upstreams: List<String> = emptyList(),
+)
+
+/** dns_config supports partial updates; do not resend unrelated DNS settings. */
+@Serializable
+data class NxdomainRetryRequestDto(
+    @SerialName("nxdomain_retry") val retry: NxdomainRetryDto,
+)
+
 @Serializable
 data class DnsInfoDto(
     @SerialName("upstream_dns") val upstreamDns: List<String> = emptyList(),
@@ -367,6 +381,7 @@ data class DnsInfoDto(
     @SerialName("resolve_clients") val resolveClients: Boolean = true,
     @SerialName("use_private_ptr_resolvers") val usePrivatePtrResolvers: Boolean = true,
     @SerialName("local_ptr_upstreams") val localPtrUpstreams: List<String> = emptyList(),
+    @SerialName("nxdomain_retry") val nxdomainRetry: NxdomainRetryDto? = null,
 )
 
 @Serializable

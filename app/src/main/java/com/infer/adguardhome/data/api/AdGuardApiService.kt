@@ -168,6 +168,9 @@ interface AdGuardApiService {
     @POST("control/dns_config")
     suspend fun setDnsConfig(@Body body: DnsInfoDto): Response<ResponseBody>
 
+    @POST("control/dns_config")
+    suspend fun setNxdomainRetry(@Body body: NxdomainRetryRequestDto): Response<ResponseBody>
+
     @POST("control/test_upstream_dns")
     suspend fun testUpstreamDns(@Body body: TestUpstreamRequestDto): Map<String, String>
 

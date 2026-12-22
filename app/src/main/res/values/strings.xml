@@ -15,4 +15,20 @@
     <string name="protection_paused">Protection paused</string>
     <string name="protection_disabled">Protection disabled</string>
     <string name="demo_mode_badge">Demo Mode</string>
+    <string name="nxdomain_retry_title">Retry on NXDOMAIN</string>
+    <string name="nxdomain_retry_enable">Retry eligible negative answers</string>
+    <string name="nxdomain_retry_description">Only for the configured domains and their subdomains. Separate from upstream connection failure fallback.</string>
+    <string name="nxdomain_retry_domains">Public domains (one per line)</string>
+    <string name="nxdomain_retry_domains_hint">Up to 64 domains; use ASCII or Punycode, no wildcard.</string>
+    <string name="nxdomain_retry_upstreams">Additional DNS-over-HTTPS servers</string>
+    <string name="nxdomain_retry_upstreams_hint">One HTTPS URL per line, up to 2, in retry order.</string>
+    <string name="nxdomain_retry_preset">Use X preset</string>
+    <string name="nxdomain_retry_limits">Server limits: 8 simultaneous retry chains, 8 additional requests per second on average, burst 16, up to 1.6 s total. DNSSEC and local filtering remain enabled according to your existing settings.</string>
+    <string name="nxdomain_retry_save">Save NXDOMAIN retry</string>
+    <string name="nxdomain_retry_unsupported">This server does not expose NXDOMAIN retry. Standard DNS settings remain available.</string>
+    <string name="nxdomain_retry_error_domain_count">Provide 1–64 public domains when enabled (maximum 64).</string>
+    <string name="nxdomain_retry_error_upstream_count">Provide 1–2 HTTPS upstreams when enabled (maximum 2).</string>
+    <string name="nxdomain_retry_error_domain">Use valid public domain names without a wildcard or trailing dot.</string>
+    <string name="nxdomain_retry_error_upstream">Use HTTPS URLs with a path, without credentials, query parameters, or fragments.</string>
+    <string name="nxdomain_retry_error_duplicate">The additional upstreams must be different.</string>
 </resources>

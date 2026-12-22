@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.stringResource
+import com.infer.adguardhome.R
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -269,7 +271,7 @@ fun DnsSettingsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = OneUiTheme.colors
-    LaunchedEffect(Unit) { viewModel.loadDns() }
+    LaunchedEffect(state.activeServer) { viewModel.loadDns() }
     val d = state.dnsInfo
     val a = state.accessList
 
@@ -278,6 +280,12 @@ fun DnsSettingsScreen(
     var bootstrap by remember(d) { mutableStateOf(d.bootstrapDns.joinToString("\n")) }
     var privatePtr by remember(d) { mutableStateOf(d.localPtrUpstreams.joinToString("\n")) }
     var upstreamMode by remember(d) { mutableStateOf(d.upstreamMode.ifBlank { "load_balance" }) }
+
+    val retry = d.nxdomainRetry
+    var retryForm by remember(retry, state.activeServer) {
+        mutableStateOf(retry?.let(::NxdomainRetryForm) ?: NxdomainRetryForm(NxdomainRetryDto()))
+    }
+    val retryError = retryForm.validate()
 
     var rateLimit by remember(d) { mutableStateOf(d.ratelimit.toString()) }
     var edns by remember(d) { mutableStateOf(d.ednsCsEnabled) }
@@ -381,6 +389,88 @@ fun DnsSettingsScreen(
             }
         }
 
+        // NXDOMAIN retry is separate from the transport-failure fallback above.
+        if (state.dnsInfoLoaded && retry != null) {
+            item {
+                OneUiSectionHeader(stringResource(R.string.nxdomain_retry_title))
+                OneUiGroupCard(contentPadding = PaddingValues(18.dp)) {
+                    OneUiSwitchRow(
+                        title = stringResource(R.string.nxdomain_retry_enable),
+                        subtitle = stringResource(R.string.nxdomain_retry_description),
+                        checked = retryForm.enabled,
+                        enabled = !state.isSavingNxdomainRetry,
+                        onCheckedChange = { retryForm = retryForm.copy(enabled = it) },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OneUiTextField(
+                        value = retryForm.domains,
+                        onValueChange = { if (!state.isSavingNxdomainRetry) retryForm = retryForm.copy(domains = it) },
+                        label = stringResource(R.string.nxdomain_retry_domains),
+                        placeholder = "x.com\ntwimg.com",
+                        singleLine = false, minLines = 3,
+                        supportingText = stringResource(R.string.nxdomain_retry_domains_hint),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OneUiTextField(
+                        value = retryForm.upstreams,
+                        onValueChange = { if (!state.isSavingNxdomainRetry) retryForm = retryForm.copy(upstreams = it) },
+                        label = stringResource(R.string.nxdomain_retry_upstreams),
+                        placeholder = "https://unfiltered.adguard-dns.com/dns-query",
+                        singleLine = false, minLines = 2,
+                        supportingText = stringResource(R.string.nxdomain_retry_upstreams_hint),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OneUiSecondaryButton(
+                        text = stringResource(R.string.nxdomain_retry_preset),
+                        enabled = !state.isSavingNxdomainRetry,
+                        onClick = {
+                            retryForm = retryForm.copy(
+                                domains = NxdomainRetryForm.xDomains.joinToString("\n"),
+                                upstreams = NxdomainRetryForm.recommendedUpstreams.joinToString("\n"),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.nxdomain_retry_limits),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    retryError?.let { error ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(when (error) {
+                                NxdomainRetryError.DOMAIN_COUNT -> R.string.nxdomain_retry_error_domain_count
+                                NxdomainRetryError.UPSTREAM_COUNT -> R.string.nxdomain_retry_error_upstream_count
+                                NxdomainRetryError.DOMAIN -> R.string.nxdomain_retry_error_domain
+                                NxdomainRetryError.UPSTREAM -> R.string.nxdomain_retry_error_upstream
+                                NxdomainRetryError.DUPLICATE_UPSTREAM -> R.string.nxdomain_retry_error_duplicate
+                            }),
+                            color = colors.danger,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OneUiPrimaryButton(
+                        text = stringResource(R.string.nxdomain_retry_save),
+                        enabled = retryError == null && retryForm.toConfig() != retry,
+                        loading = state.isSavingNxdomainRetry,
+                        onClick = { viewModel.saveNxdomainRetry(retryForm.toConfig()) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        } else if (state.dnsInfoLoaded) {
+            item {
+                OneUiSectionHeader(stringResource(R.string.nxdomain_retry_title))
+                OneUiGroupCard(contentPadding = PaddingValues(18.dp)) {
+                    Text(stringResource(R.string.nxdomain_retry_unsupported), color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+
         // DNS Server & Blocking Mode
         item {
             OneUiSectionHeader("Параметры DNS-сервера")
@@ -467,6 +557,7 @@ fun DnsSettingsScreen(
                     )
                     OneUiPrimaryButton(
                         text = "Сохранить DNS",
+                        enabled = state.dnsInfoLoaded && !state.isSavingNxdomainRetry,
                         onClick = {
                             viewModel.saveDnsConfig(
                                 d.copy(

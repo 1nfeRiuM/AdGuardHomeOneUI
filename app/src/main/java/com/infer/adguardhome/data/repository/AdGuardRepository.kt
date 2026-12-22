@@ -85,6 +85,7 @@ interface AdGuardRepository {
     // DNS & Access
     suspend fun getDnsInfo(): Result<DnsInfoDto>
     suspend fun setDnsConfig(config: DnsInfoDto): Result<Unit>
+    suspend fun setNxdomainRetry(config: NxdomainRetryDto): Result<Unit>
     suspend fun testUpstreamDns(request: TestUpstreamRequestDto): Result<Map<String, String>>
     suspend fun clearDnsCache(): Result<Unit>
     suspend fun getAccessList(): Result<AccessListDto>
@@ -349,7 +350,13 @@ class LiveAdGuardRepository(
     override suspend fun getDnsInfo(): Result<DnsInfoDto> = runCatching { api.getDnsInfo() }
 
     override suspend fun setDnsConfig(config: DnsInfoDto): Result<Unit> = runCatching {
-        api.setDnsConfig(config).ensureSuccess()
+        // The retry setting has its own partial-save action. Don't overwrite a newer
+        // server value when saving ordinary DNS settings or send it to stock servers.
+        api.setDnsConfig(config.copy(nxdomainRetry = null)).ensureSuccess()
+    }
+
+    override suspend fun setNxdomainRetry(config: NxdomainRetryDto): Result<Unit> = runCatching {
+        api.setNxdomainRetry(NxdomainRetryRequestDto(config)).ensureSuccess()
     }
 
     override suspend fun testUpstreamDns(request: TestUpstreamRequestDto): Result<Map<String, String>> = runCatching {
@@ -489,6 +496,7 @@ class ActiveAdGuardRepository @Inject constructor(
     override suspend fun deleteClient(name: String) = current().deleteClient(name)
     override suspend fun getDnsInfo() = current().getDnsInfo()
     override suspend fun setDnsConfig(config: DnsInfoDto) = current().setDnsConfig(config)
+    override suspend fun setNxdomainRetry(config: NxdomainRetryDto) = current().setNxdomainRetry(config)
     override suspend fun testUpstreamDns(request: TestUpstreamRequestDto) = current().testUpstreamDns(request)
     override suspend fun clearDnsCache() = current().clearDnsCache()
     override suspend fun getAccessList() = current().getAccessList()

@@ -15,4 +15,20 @@
     <string name="protection_paused">Защита на паузе</string>
     <string name="protection_disabled">Защита отключена</string>
     <string name="demo_mode_badge">Демо-режим</string>
+    <string name="nxdomain_retry_title">Повтор при NXDOMAIN</string>
+    <string name="nxdomain_retry_enable">Повторять подходящие отрицательные ответы</string>
+    <string name="nxdomain_retry_description">Только для указанных доменов и их поддоменов. Не заменяет обычный fallback при ошибке соединения.</string>
+    <string name="nxdomain_retry_domains">Публичные домены (по одному на строку)</string>
+    <string name="nxdomain_retry_domains_hint">До 64 доменов; ASCII или Punycode, без масок.</string>
+    <string name="nxdomain_retry_upstreams">Дополнительные DoH-серверы</string>
+    <string name="nxdomain_retry_upstreams_hint">По одному HTTPS URL на строку, до 2, в порядке повторов.</string>
+    <string name="nxdomain_retry_preset">Заполнить для X</string>
+    <string name="nxdomain_retry_limits">Ограничения сервера: 8 одновременных цепочек, в среднем 8 дополнительных запросов в секунду, всплеск до 16, суммарно до 1,6 с. DNSSEC и локальные фильтры сохраняют текущие настройки.</string>
+    <string name="nxdomain_retry_save">Сохранить NXDOMAIN</string>
+    <string name="nxdomain_retry_unsupported">Сервер не поддерживает настройку повтора NXDOMAIN. Обычные настройки DNS доступны.</string>
+    <string name="nxdomain_retry_error_domain_count">При включении укажите от 1 до 64 публичных доменов.</string>
+    <string name="nxdomain_retry_error_upstream_count">При включении укажите 1–2 HTTPS-сервера.</string>
+    <string name="nxdomain_retry_error_domain">Введите корректные публичные домены без масок и точки в конце.</string>
+    <string name="nxdomain_retry_error_upstream">Используйте HTTPS URL с путём, без логина, пароля, параметров и фрагментов.</string>
+    <string name="nxdomain_retry_error_duplicate">Дополнительные серверы должны отличаться.</string>
 </resources>

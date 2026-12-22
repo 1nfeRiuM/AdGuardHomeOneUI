@@ -135,4 +135,41 @@ class AdGuardApiAndRepoTest {
         assertEquals("/control/filtering/set_rules", recorded.path)
         assertEquals("application/json", recorded.getHeader("Content-Type"))
     }
+    @Test
+    fun `retry is discovered through dns info and saves only the retry object`() = runTest {
+        val cfg = ServerConfig(name = "Fork", protocol = "http", host = mockServer.hostName, port = mockServer.port)
+        val repo = LiveAdGuardRepository(AdGuardClientFactory(json).buildService(cfg))
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{"dnssec_enabled":true,"upstream_dns":["1.1.1.1"],"nxdomain_retry":{"enabled":true,"domains":["x.com"],"upstreams":["https://dns.example.com/dns-query"]}}"""))
+        val info = repo.getDnsInfo().getOrThrow()
+        assertEquals(true, info.nxdomainRetry?.enabled)
+        assertEquals(listOf("x.com"), info.nxdomainRetry?.domains)
+        assertTrue(info.dnssecEnabled)
+        assertEquals("/control/dns_info", mockServer.takeRequest().path)
+        mockServer.enqueue(MockResponse().setResponseCode(200))
+        val retry = requireNotNull(info.nxdomainRetry).copy(enabled = false)
+        assertTrue(repo.setNxdomainRetry(retry).isSuccess)
+        val req = mockServer.takeRequest()
+        assertEquals("/control/dns_config", req.path)
+        assertEquals("application/json", req.getHeader("Content-Type"))
+        assertEquals(json.parseToJsonElement("""{"nxdomain_retry":{"enabled":false,"domains":["x.com"],"upstreams":["https://dns.example.com/dns-query"]}}"""), json.parseToJsonElement(req.body.readUtf8()))
+        mockServer.enqueue(MockResponse().setResponseCode(200))
+        assertTrue(repo.setDnsConfig(info.copy(ratelimit = 100)).isSuccess)
+        val ordinary = mockServer.takeRequest().body.readUtf8()
+        assertTrue(!ordinary.contains("nxdomain_retry"))
+        assertTrue(ordinary.contains("\"ratelimit\":100"))
+    }
+
+    @Test
+    fun `stock server has no retry and standard dns saves omit the extension`() = runTest {
+        val cfg = ServerConfig(name = "Stock", protocol = "http", host = mockServer.hostName, port = mockServer.port)
+        val repo = LiveAdGuardRepository(AdGuardClientFactory(json).buildService(cfg))
+        mockServer.enqueue(MockResponse().setResponseCode(200).setBody("""{"upstream_dns":["1.1.1.1"]}"""))
+        val info = repo.getDnsInfo().getOrThrow()
+        assertEquals(null, info.nxdomainRetry)
+        mockServer.takeRequest()
+        mockServer.enqueue(MockResponse().setResponseCode(200))
+        assertTrue(repo.setDnsConfig(info).isSuccess)
+        assertTrue(!mockServer.takeRequest().body.readUtf8().contains("nxdomain_retry"))
+    }
+
 }
