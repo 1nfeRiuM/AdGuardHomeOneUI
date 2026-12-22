@@ -45,6 +45,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.infer.adguardhome.data.api.BlockedServiceDto
 import com.infer.adguardhome.data.api.ClientDto
+import com.infer.adguardhome.data.api.DnsPolicy
 import com.infer.adguardhome.data.api.SafeSearchConfigDto
 import com.infer.adguardhome.ui.oneui.*
 
@@ -58,8 +59,8 @@ fun ClientsScreen(
 
     var search by remember { mutableStateOf("") }
     var editingOriginalName by remember { mutableStateOf<String?>(null) }
-    var editingDraft by remember { mutableStateOf<ClientDto?>(null) }
-    var clientToDelete by remember { mutableStateOf<ClientDto?>(null) }
+    var editingDraft by remember(state.generation) { mutableStateOf<ClientDto?>(null) }
+    var clientToDelete by remember(state.generation) { mutableStateOf<ClientDto?>(null) }
 
     val persistentFiltered = state.persistentClients.filter { c ->
         search.isBlank() ||
@@ -197,13 +198,13 @@ fun ClientsScreen(
     editingDraft?.let { initial ->
         ClientEditorSheet(
             initial = initial,
+            state = state,
             isNew = editingOriginalName == null,
             supportedTags = state.supportedTags,
             allServices = state.allServices,
-            onDismiss = { editingDraft = null },
+            onDismiss = { if (!state.saving) { viewModel.clearSaveError(); editingDraft = null } },
             onSave = { updated ->
-                viewModel.saveClient(editingOriginalName, updated)
-                editingDraft = null
+                viewModel.saveClient(editingOriginalName, updated) { editingDraft = null }
             },
         )
     }
@@ -227,6 +228,7 @@ fun ClientsScreen(
 @Composable
 private fun ClientEditorSheet(
     initial: ClientDto,
+    state: ClientsUiState,
     isNew: Boolean,
     supportedTags: List<String>,
     allServices: List<BlockedServiceDto>,
@@ -248,6 +250,11 @@ private fun ClientEditorSheet(
     var upstreamsCache by remember(initial) { mutableStateOf(initial.upstreamsCacheEnabled) }
     var ignoreQueryLog by remember(initial) { mutableStateOf(initial.ignoreQueryLog) }
     var ignoreStats by remember(initial) { mutableStateOf(initial.ignoreStatistics) }
+
+    val supported = state.supportsPolicy || initial.policy != null
+    var form by remember(initial) { mutableStateOf(PolicyForm(initial.policy ?: DnsPolicy())) }
+    val parsed = remember(form) { runCatching { form.parse() } }
+    var expanded by remember(initial) { mutableStateOf(initial.policy != null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -278,6 +285,54 @@ private fun ClientEditorSheet(
                 minLines = 2,
             )
 
+            if (supported) {
+                OneUiGroupCard(containerColor = colors.cardElevated) {
+                    OneUiSwitchRow(
+                        title = "Политика зашифрованного DNS",
+                        subtitle = if (expanded) "Свернуть настройки" else "Показать лимиты и правила ClientID",
+                        checked = expanded, onCheckedChange = { expanded = it },
+                    )
+                    if (expanded) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Только для ClientID в DoT, DoH и DoQ. IP и MAC не участвуют.",
+                                color = colors.textSecondary)
+                            OneUiPrimaryButton(text = "Добавить случайный ClientID", onClick = {
+                                idsText = listOf(idsText.trim(), randomId()).filter(String::isNotBlank).joinToString("\n")
+                            })
+                            if (state.dotServer.isNotBlank()) {
+                                idsText.lines().map(String::trim).filter(clientLabel::matches).forEach { id ->
+                                    Text("DoT · удерживайте для копирования", color = colors.textSecondary)
+                                    androidx.compose.foundation.text.selection.SelectionContainer {
+                                        Text("$id.${state.dotServer}", color = colors.textPrimary)
+                                    }
+                                }
+                            }
+                            initial.usage?.let {
+                                Text("Принято ${it.accepted} · отклонено ${it.rejected}\nСегодня ${it.today} · в этом месяце ${it.month} (UTC)",
+                                    color = colors.textPrimary)
+                            }
+                            OneUiSwitchRow(title = "Отключить клиента", checked = form.disabled,
+                                onCheckedChange = { form = form.copy(disabled = it) })
+                            Text("0 снимает лимит. При burst = 0 используется скорость.", color = colors.textSecondary)
+                            OneUiTextField(form.rate, { form = form.copy(rate = it) }, "Запросов в секунду")
+                            OneUiTextField(form.burst, { form = form.copy(burst = it) }, "Запас запросов (burst)")
+                            OneUiTextField(form.daily, { form = form.copy(daily = it) }, "Квота на сутки")
+                            OneUiTextField(form.monthly, { form = form.copy(monthly = it) }, "Квота на месяц")
+                            OneUiTextField(form.expires, { form = form.copy(expires = it) }, "Действует до (RFC3339)",
+                                placeholder = "2027-01-01T00:00:00Z")
+                            Text("По одному домену в строке, например example.org или *.example.org", color = colors.textSecondary)
+                            OneUiTextField(form.allowed, { form = form.copy(allowed = it) }, "Разрешённые домены", singleLine = false)
+                            OneUiTextField(form.blocked, { form = form.copy(blocked = it) }, "Заблокированные домены", singleLine = false)
+                            OneUiTextField(form.records, { form = form.copy(records = it) }, "Перезаписи DNS",
+                                placeholder = "*.lan.test A 192.0.2.1\nhost.test AAAA ::1\nalias.test CNAME host.test\nno.test NXDOMAIN",
+                                singleLine = false, minLines = 4)
+                            OneUiFilterChip(label = "Сбросить правила и лимиты", selected = false,
+                                onClick = { form = PolicyForm(DnsPolicy()) })
+                        }
+                    }
+                }
+                parsed.exceptionOrNull()?.message?.let { Text(it, color = colors.danger) }
+            }
             if (supportedTags.isNotEmpty()) {
                 Text("Теги устройства", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -367,14 +422,16 @@ private fun ClientEditorSheet(
                 )
             }
 
+            state.saveError?.let { Text(it, color = colors.danger) }
             OneUiPrimaryButton(
-                text = "Сохранить клиента",
-                enabled = name.isNotBlank() && idsText.isNotBlank(),
+                text = if (state.saving) "Сохранение…" else "Сохранить клиента",
+                enabled = !state.saving && parsed.isSuccess && name.isNotBlank() && idsText.isNotBlank(),
                 onClick = {
                     val idList = idsText.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     val upList = upstreamsText.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     onSave(
                         initial.copy(
+                            policy = parsed.getOrNull()?.takeIf { supported && (initial.policy != null || it != DnsPolicy()) },
                             name = name.trim(),
                             ids = idList,
                             tags = tags.toList(),
@@ -383,7 +440,7 @@ private fun ClientEditorSheet(
                             safeBrowsingEnabled = safeBrowsing,
                             parentalEnabled = parental,
                             safeSearchEnabled = safeSearch,
-                            safeSearch = SafeSearchConfigDto(enabled = safeSearch),
+                            safeSearch = (initial.safeSearch ?: SafeSearchConfigDto()).copy(enabled = safeSearch),
                             useGlobalBlockedServices = useGlobalServices,
                             blockedServices = blockedServices.toList(),
                             upstreams = upList,
