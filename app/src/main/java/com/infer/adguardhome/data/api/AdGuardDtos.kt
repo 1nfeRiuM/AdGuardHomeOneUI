@@ -297,6 +297,8 @@ data class ClientsResponseDto(
 
 @Serializable
 data class ClientDto(
+    @SerialName("dns_policy") val policy: DnsPolicy? = null,
+    @SerialName("dns_policy_usage") val usage: PolicyUsage? = null,
     @SerialName("name") val name: String = "",
     @SerialName("ids") val ids: List<String> = emptyList(),
     @SerialName("tags") val tags: List<String> = emptyList(),
