@@ -6,10 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing prerelease to complete from main
-        type: choice
+        description: Existing prerelease without an APK to complete from main
+        type: string
         required: true
-        options: [v1.0.7]
 
 permissions:
   contents: write
@@ -33,8 +32,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # Reject tags predating the signing-key rotation.
+          [[ "$(printf '%s\n' v1.0.8 "$TAG" | sort -V | head -n 1)" == v1.0.8 ]]
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main && "$TAG" == v1.0.7 ]]
+            [[ "$GITHUB_REF" == refs/heads/main ]]
             gh release view "$TAG" --json isPrerelease,isDraft,assets |
               jq -e '.isPrerelease and (.isDraft | not) and ([.assets[].name | select(endswith(".apk"))] | length == 0)'
           fi
@@ -48,15 +49,15 @@ jobs:
       - name: Verify source and version
         run: |
           set -euo pipefail
-          if [[ "$TAG" == v1.0.7 ]]; then
-            [[ "$(git rev-parse HEAD)" == 1cf7f7f0b737be05436700d0d551d050b1427c14 ]]
-          else
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          else
+            [[ "$(git rev-parse HEAD)" == "$(git rev-parse "refs/tags/$TAG^{commit}")" ]]
           fi
           code=$(awk '$1 == "versionCode" && $2 == "=" {print $3}' app/build.gradle.kts)
           name=$(awk '$1 == "versionName" && $2 == "=" {print $3}' app/build.gradle.kts)
           [[ "$code" =~ ^[1-9][0-9]*$ && "$name" == "\"${TAG#v}\"" ]]
-          [[ "$TAG" != v1.0.7 || "$code" == 8 ]]
+          [[ "$TAG" != v1.0.8 || "$code" == 9 ]]
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
@@ -105,10 +106,10 @@ jobs:
           fi
           "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signature"
           grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/signature"
-          # Permanent release signing certificate for v1.0.7 and all subsequent releases.
+          # Release signing certificate for v1.0.8 and subsequent releases.
           fingerprint=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/signature")
-          if [[ "$fingerprint" != 5531136ca1bf08b4c81ac3abfc5af226499ed7be718a02300eaf16af78a2b7ac ]]; then
-            echo "::error::Signing certificate does not match the permanent release certificate"
+          if [[ "$fingerprint" != 246398bb5adb2715a6287a8613153aa55cd0541f391e4cde0a642c18af8141b2 ]]; then
+            echo "::error::Signing certificate does not match the expected release certificate"
             exit 1
           fi
           cp "$apk" "AdGuardHome-OneUI-$TAG.apk"
