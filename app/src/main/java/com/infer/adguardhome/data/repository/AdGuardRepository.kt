@@ -335,11 +335,11 @@ class LiveAdGuardRepository(
     override suspend fun getClients(): Result<ClientsResponseDto> = runCatching { api.getClients() }
 
     override suspend fun addClient(client: ClientDto): Result<Unit> = runCatching {
-        api.addClient(client).ensureSuccess()
+        api.addClient(client.copy(usage = null)).ensureSuccess()
     }
 
     override suspend fun updateClient(originalName: String, client: ClientDto): Result<Unit> = runCatching {
-        api.updateClient(ClientUpdateRequestDto(originalName, client)).ensureSuccess()
+        api.updateClient(ClientUpdateRequestDto(originalName, client.copy(usage = null))).ensureSuccess()
     }
 
     override suspend fun deleteClient(name: String): Result<Unit> = runCatching {
