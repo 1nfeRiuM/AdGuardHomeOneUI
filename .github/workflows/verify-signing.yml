@@ -1,0 +1,86 @@
+name: Verify Android Signing (no publication)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-signing.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-android-signing
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == '1nfeRiuM/AdGuardHomeOneUI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+
+      - name: Run unit tests
+        run: bash ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Build signed release
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "::error::Missing Android signing secret $key"
+              exit 1
+            fi
+          done
+          umask 077
+          KEYSTORE_FILE=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
+          export KEYSTORE_FILE
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          unset KEYSTORE_BASE64
+          test -s "$KEYSTORE_FILE"
+          bash ./gradlew assembleRelease --no-daemon --no-build-cache
+
+      - name: Check APK identity, version and signing certificate
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          code=$(awk '$1 == "versionCode" && $2 == "=" {print $3}' app/build.gradle.kts)
+          name=$(awk '$1 == "versionName" && $2 == "=" {gsub(/"/,"",$3); print $3}' app/build.gradle.kts)
+          [[ "$code" =~ ^[1-9][0-9]*$ && "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "package: name='com.infer.adguardhome' versionCode='$code' versionName='$name' " "$RUNNER_TEMP/badging"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then
+            echo "::error::Refusing a debuggable APK"
+            exit 1
+          fi
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signature"
+          grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/signature"
+          # Permanent owner-controlled release signing certificate (v1.0.9 and later).
+          fingerprint=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/signature")
+          if [[ "$fingerprint" != 43a990d6e05a100e1010ac6041e6011787afc2d5af02e2cfd3555d249af275ff ]]; then
+            echo "::error::Signing certificate does not match the expected release certificate"
+            exit 1
+          fi
+          echo "Verified release signing certificate SHA-256: $fingerprint"
+          sha256sum "$apk"
